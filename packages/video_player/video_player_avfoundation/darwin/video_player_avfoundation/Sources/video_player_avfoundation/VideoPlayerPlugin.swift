@@ -70,6 +70,18 @@ public final class VideoPlayerPlugin: NSObject, FlutterPlugin, AVFoundationVideo
   private var nextPlayerIdentifier: Int64 = 1
   var playersByIdentifier: [Int64: FVPVideoPlayer] = [:]
 
+  /// Returns the video player instance for the given player identifier, if any.
+  ///
+  /// This is exposed for advanced native integrations (for example, custom Picture in Picture
+  /// support) that need direct access to the underlying `AVPlayer` via `FVPVideoPlayer.player`.
+  /// Callers must not retain the returned instance beyond the lifetime of the corresponding
+  /// Dart-side `VideoPlayerController`, and should treat the underlying `AVPlayer` as owned by
+  /// this plugin: playback state changes made directly on the `AVPlayer` are not reflected back
+  /// to the Dart-side `VideoPlayerValue`.
+  public func player(forIdentifier identifier: Int64) -> FVPVideoPlayer? {
+    return playersByIdentifier[identifier]
+  }
+
   public static func register(with registrar: FlutterPluginRegistrar) {
     let instance = VideoPlayerPlugin(registrar: registrar)
     // Publish the instance so that it receives detachFromEngine.
