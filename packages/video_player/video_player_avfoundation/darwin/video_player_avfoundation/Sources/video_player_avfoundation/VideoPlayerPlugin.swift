@@ -68,6 +68,75 @@ public final class VideoPlayerPlugin: NSObject, FlutterPlugin, AVFoundationVideo
   private var nextPlayerIdentifier: Int64 = 1
   private(set) var playersByIdentifier: [Int64: VideoPlayer] = [:]
 
+  /// Returns the `AVPlayer` for the given player identifier, if any.
+  ///
+  /// Exposed for advanced native integrations (for example, custom Picture in Picture support).
+  /// Callers must not retain the returned instance beyond the lifetime of the corresponding
+  /// Dart-side `VideoPlayerController`, and should treat the `AVPlayer` as owned by this plugin:
+  /// playback state changes made directly on it are not reflected back to `VideoPlayerValue`.
+  public func avPlayer(forIdentifier identifier: Int64) -> AVPlayer? {
+    return playersByIdentifier[identifier]?.player
+  }
+
+  /// Selects the legible (subtitle) option of the current item matching `languageCode`, or turns
+  /// legible tracks off when `languageCode` is nil. These tracks are the ones external playback
+  /// (AirPlay) renders on the receiver. Only HLS streams with a `SUBTITLES` rendition have such
+  /// a group. The group is loaded asynchronously because a streaming asset does not know its
+  /// media selection options until its playlist has been parsed.
+  ///
+  /// `languageCode` is a BCP 47 tag (`en`, `pt-BR`…). It is compared with each option's language
+  /// tag, first exactly, then on the primary language subtag only, ignoring case.
+  ///
+  /// `completion` is called on the main thread with `applied` set to `true` if the selection was
+  /// made, `false` if there is no player, no item, no legible group, or no option for that
+  /// language, and with the language tags of the available options (for diagnostics).
+  public func setLegibleLanguage(
+    _ languageCode: String?, forIdentifier identifier: Int64,
+    completion: @escaping (_ applied: Bool, _ availableLanguages: [String]) -> Void
+  ) {
+    guard let item = playersByIdentifier[identifier]?.player.currentItem else {
+      completion(false, [])
+      return
+    }
+    let asset = item.asset
+    Task { @MainActor in
+      guard let group = try? await asset.loadMediaSelectionGroup(for: .legible) else {
+        completion(false, [])
+        return
+      }
+      let tags = group.options.map { Self.languageTag(of: $0) }
+      guard let languageCode else {
+        item.select(nil, in: group)
+        completion(true, tags)
+        return
+      }
+      let wanted = Self.normalizedTag(languageCode)
+      let primary = Self.primarySubtag(wanted)
+      let option =
+        group.options.first { Self.languageTag(of: $0) == wanted }
+        ?? group.options.first { Self.primarySubtag(Self.languageTag(of: $0)) == primary }
+      guard let option else {
+        completion(false, tags)
+        return
+      }
+      item.select(option, in: group)
+      completion(true, tags)
+    }
+  }
+
+  private static func languageTag(of option: AVMediaSelectionOption) -> String {
+    return normalizedTag(
+      option.extendedLanguageTag ?? option.locale?.identifier ?? option.displayName)
+  }
+
+  private static func normalizedTag(_ tag: String) -> String {
+    return tag.replacingOccurrences(of: "_", with: "-").lowercased()
+  }
+
+  private static func primarySubtag(_ tag: String) -> String {
+    return String(tag.split(separator: "-").first ?? Substring(tag))
+  }
+
   public static func register(with registrar: FlutterPluginRegistrar) {
     let instance = VideoPlayerPlugin(registrar: registrar)
     // Publish the instance so that it receives detachFromEngine.
